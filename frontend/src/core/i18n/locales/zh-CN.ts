@@ -9,6 +9,7 @@ import {
   VideoIcon,
 } from "lucide-react";
 
+import { APP_NAME } from "@/core/config";
 import { bundledCopy } from "@/core/extensions/documentation";
 
 import type { Translations } from "./types";
@@ -2059,7 +2060,7 @@ export const zhCN: Translations = {
 
   // Page titles (document title)
   pages: {
-    appName: "DeerFlow",
+    appName: APP_NAME,
     chats: "对话",
     newChat: "新对话",
     untitled: "未命名",

@@ -17,6 +17,10 @@ import { NAV_ITEMS } from "./nav-registry";
 import { useWorkspaceSidebarExpanded } from "./workspace-sidebar-frame";
 import { WorkspaceSidebarTrigger } from "./workspace-sidebar-trigger";
 
+// The blues of the maintainer's search site Noor, darker on a light background.
+const wordmark =
+  "bg-linear-90 from-[#3f6590] via-[#4a78dc] via-46% to-[#5cb0cf] bg-clip-text font-serif text-transparent dark:from-[#5f87af] dark:via-[#87afff] dark:to-[#d7ffff]";
+
 export function WorkspaceHeader({ className }: { className?: string }) {
   const { t } = useI18n();
   const { isMobile } = useSidebar();
@@ -38,7 +42,8 @@ export function WorkspaceHeader({ className }: { className?: string }) {
           <div className="group-has-data-[collapsible=icon]/sidebar-wrapper:-translate-y flex w-full cursor-pointer items-center justify-center">
             <div
               className={cn(
-                "text-primary block pt-1 font-serif group-hover/workspace-header:hidden",
+                wordmark,
+                "block pt-1 group-hover/workspace-header:hidden",
                 isMobile && "hidden",
               )}
             >
@@ -54,11 +59,11 @@ export function WorkspaceHeader({ className }: { className?: string }) {
         ) : (
           <div className="flex items-center justify-between gap-2">
             {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? (
-              <Link href="/" className="text-primary ml-2 font-serif">
+              <Link href="/" className={cn(wordmark, "ml-2")}>
                 NourFlow
               </Link>
             ) : (
-              <div className="text-primary ml-2 cursor-default font-serif">
+              <div className={cn(wordmark, "ml-2 cursor-default")}>
                 NourFlow
               </div>
             )}

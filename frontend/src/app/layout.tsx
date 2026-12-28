@@ -5,6 +5,7 @@ import localFont from "next/font/local";
 
 import { ThemeProvider } from "@/components/theme-provider";
 import { ArtifactDraftsProvider } from "@/core/artifacts/draft-context";
+import { APP_NAME } from "@/core/config";
 import { DEFAULT_LOCALE } from "@/core/i18n/locale";
 
 const newsreader = localFont({
@@ -55,7 +56,7 @@ const jetbrainsMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "DeerFlow",
+  title: APP_NAME,
   description: "A LangChain-based framework for building super agents.",
 };
 

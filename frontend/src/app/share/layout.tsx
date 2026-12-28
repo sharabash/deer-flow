@@ -3,11 +3,12 @@ import "streamdown/styles.css";
 
 import type { Metadata } from "next";
 
+import { APP_NAME } from "@/core/config";
 import { I18nProvider } from "@/core/i18n/context";
 import { detectLocaleServer } from "@/core/i18n/server";
 
 export const metadata: Metadata = {
-  title: "Shared conversation · DeerFlow",
+  title: `Shared conversation · ${APP_NAME}`,
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };

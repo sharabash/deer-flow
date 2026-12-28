@@ -1,5 +1,8 @@
 import { env } from "@/env";
 
+/** The product name in browser-tab titles. */
+export const APP_NAME = "NourFlow";
+
 function getBaseOrigin() {
   if (typeof window !== "undefined") {
     return window.location.origin;

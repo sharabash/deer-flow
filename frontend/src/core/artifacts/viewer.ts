@@ -1,3 +1,4 @@
+import { APP_NAME } from "@/core/config";
 import { resolveStaticDemoArtifact } from "@/core/threads/static-demo";
 import {
   checkCodeFile,
@@ -129,7 +130,7 @@ export function parseArtifactViewerQuery(
  * anything an effect writes.
  */
 export function artifactViewerTitle(filepath: string | undefined) {
-  return filepath ? `${getFileName(filepath)} - DeerFlow` : "DeerFlow";
+  return filepath ? `${getFileName(filepath)} - ${APP_NAME}` : APP_NAME;
 }
 
 /**

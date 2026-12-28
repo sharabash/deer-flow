@@ -36,6 +36,10 @@ def _is_shown(message: BaseMessage) -> bool:
     return isinstance(message, HumanMessage | AIMessage) and not message.additional_kwargs.get("hide_from_ui") and bool(message.text.strip())
 
 
+def _speaker(message: BaseMessage) -> str:
+    return "The user" if isinstance(message, HumanMessage) else f"Another model ({message.response_metadata.get('model_name') or 'unknown'})"
+
+
 class NativeLead(BaseChatModel):
     model: str
     url: str = Field(description="Address of the program's lead endpoint on the user's machine.")
@@ -63,7 +67,7 @@ class NativeLead(BaseChatModel):
         if len(new) == 1:
             return new[0].text, conversation
         *earlier, last = new
-        history = "\n\n".join(f"{'The user' if isinstance(message, HumanMessage) else 'Another model'}:\n{message.text}" for message in earlier)
+        history = "\n\n".join(f"{_speaker(message)}:\n{message.text}" for message in earlier)
         if len(history) > _MAX_HISTORY_CHARS:
             history = "[The beginning is left out.]\n" + history[-_MAX_HISTORY_CHARS:]
         return f"<conversation_so_far>\n{history}\n</conversation_so_far>\n\nThe user now writes:\n\n{last.text}", conversation

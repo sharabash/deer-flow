@@ -81,13 +81,13 @@ def test_a_lead_answers_and_remembers_its_conversation(machine):
 
 def test_a_chat_can_change_hands_and_come_back(machine):
     machine.script = [_answer("I am Claude."), _answer("I am Gemini.", "g-1"), _answer("Back again.")]
-    messages = [SystemMessage("Rules."), HumanMessage("One."), AIMessage("From GPT."), HumanMessage("hidden", additional_kwargs={"hide_from_ui": True}), HumanMessage("Two.")]
+    messages = [SystemMessage("Rules."), HumanMessage("One."), AIMessage("From GPT.", response_metadata={"model_name": "gpt-x"}), HumanMessage("hidden", additional_kwargs={"hide_from_ui": True}), HumanMessage("Two.")]
     for name, then in (("claude", "Three."), ("gemini", "Four."), ("claude", None)):
         messages += [_lead(machine, name).invoke(messages), *([HumanMessage(then)] if then else [])]
 
     new, other, back = machine.asked
-    assert new["prompt"] == "<conversation_so_far>\nThe user:\nOne.\n\nAnother model:\nFrom GPT.\n</conversation_so_far>\n\nThe user now writes:\n\nTwo."
-    assert "conversation_id" not in other and "I am Claude." in other["prompt"] and other["prompt"].endswith("Three.")
+    assert new["prompt"] == "<conversation_so_far>\nThe user:\nOne.\n\nAnother model (gpt-x):\nFrom GPT.\n</conversation_so_far>\n\nThe user now writes:\n\nTwo."
+    assert "conversation_id" not in other and "Another model (claude-model):\nI am Claude." in other["prompt"] and other["prompt"].endswith("Three.")
     assert back["conversation_id"] == "c-1"
     assert "I am Gemini." in back["prompt"] and "One." not in back["prompt"] and back["prompt"].endswith("Four.")
 

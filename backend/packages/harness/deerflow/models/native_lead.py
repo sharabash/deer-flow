@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from pydantic import Field, SecretStr
 
@@ -64,13 +64,16 @@ class NativeLead(BaseChatModel):
         new = [message for message in messages[seen:] if _is_shown(message)]
         if not new:
             raise ValueError("There is no message to answer.")
-        if len(new) == 1:
-            return new[0].text, conversation
         *earlier, last = new
+        # DeerFlow runs no tools for this lead. What follows the user's message was looked up for the lead before it starts.
+        looked_up = [message.text for message in messages[messages.index(last) + 1 :] if isinstance(message, ToolMessage)]
+        prompt = "\n\n".join([last.text, *looked_up])
+        if not earlier:
+            return prompt, conversation
         history = "\n\n".join(f"{_speaker(message)}:\n{message.text}" for message in earlier)
         if len(history) > _MAX_HISTORY_CHARS:
             history = "[The beginning is left out.]\n" + history[-_MAX_HISTORY_CHARS:]
-        return f"<conversation_so_far>\n{history}\n</conversation_so_far>\n\nThe user now writes:\n\n{last.text}", conversation
+        return f"<conversation_so_far>\n{history}\n</conversation_so_far>\n\nThe user now writes:\n\n{prompt}", conversation
 
     async def _call(self, client: httpx.AsyncClient, prompt: str, conversation: str | None) -> AsyncIterator[dict[str, Any]]:
         """Yields the server's messages for one call: signs of progress, then the result."""

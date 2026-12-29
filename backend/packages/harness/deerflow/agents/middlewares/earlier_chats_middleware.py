@@ -21,10 +21,19 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langgraph.config import get_config
 from langgraph.runtime import Runtime
+from pydantic import BaseModel
+
+from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 
 logger = logging.getLogger(__name__)
 
 TOOL_NAME = "earlier_chats"
+
+
+class Find(BaseModel):
+    chats: list[str] = []
+    title: str = ""
+    text: str = ""
 
 
 def _is_from_the_user(message: BaseMessage) -> bool:
@@ -38,11 +47,11 @@ class EarlierChatsMiddleware(AgentMiddleware[AgentState]):
         self._authorization = os.environ[authorization_env]
         self._timeout = timeout_seconds
 
-    async def _look_up(self, request: dict[str, Any]) -> Any:
+    async def _look_up(self, request: dict[str, Any]) -> Find:
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             response = await client.post(self._url, json=request, headers={"Authorization": self._authorization})
             response.raise_for_status()
-            return response.json()
+            return Find.model_validate_json(response.content)
 
     @override
     async def abefore_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
@@ -51,6 +60,7 @@ class EarlierChatsMiddleware(AgentMiddleware[AgentState]):
             return None
         request = {
             "message": messages[-1].text,
+            # Both shrink when the chat is summarized. A subject may come up again then, because the lead no longer has its passages.
             "said_before": [message.text for message in messages[:-1] if _is_from_the_user(message)],
             "already_shown": [chat for message in messages if isinstance(message, ToolMessage) and message.name == TOOL_NAME for chat in message.artifact or []],
             "chat": get_config().get("configurable", {}).get("thread_id"),
@@ -61,13 +71,13 @@ class EarlierChatsMiddleware(AgentMiddleware[AgentState]):
         except (httpx.HTTPError, TimeoutError, ValueError) as error:
             logger.warning("Earlier chats were not searched: %s", type(error).__name__)
             return None
-        if not isinstance(found, dict) or not found.get("chats"):
+        if not found.chats:
             return None
         stamp = provenance_kwargs(ContentKind.MIDDLEWARE_INJECTION, TOOL_NAME)
-        call = {"name": TOOL_NAME, "args": {"description": found["title"]}, "id": f"{TOOL_NAME}-{messages[-1].id}", "type": "tool_call"}
+        call = {"name": TOOL_NAME, "args": {"description": found.title}, "id": f"{TOOL_NAME}-{messages[-1].id}", "type": "tool_call"}
         return {
             "messages": [
                 AIMessage(content="", tool_calls=[call], additional_kwargs=stamp),
-                ToolMessage(content=found["text"], name=TOOL_NAME, tool_call_id=call["id"], artifact=found["chats"], additional_kwargs=stamp),
+                ToolMessage(content=neutralize_untrusted_tags(found.text), name=TOOL_NAME, tool_call_id=call["id"], artifact=found.chats, additional_kwargs=stamp),
             ]
         }

@@ -63,6 +63,11 @@ async def test_a_find_is_a_finished_step_between_the_message_and_the_answer(sear
     assert search.asked == [{"authorization": "Bearer secret", "message": "Which color did we choose?", "said_before": [], "already_shown": [], "chat": "t-1"}]
 
 
+def test_the_embedded_client_gets_the_find_too(search):
+    messages = _agent(search).invoke({"messages": [HumanMessage("Which color did we choose?")]}, {"configurable": {"thread_id": "t-1"}})["messages"]
+    assert (messages[2].text, search.asked[0]["chat"]) == (FIND["text"], "t-1")
+
+
 @pytest.mark.anyio
 async def test_the_search_learns_what_was_said_and_shown_before(search):
     agent = _agent(search)

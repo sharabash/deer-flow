@@ -81,3 +81,8 @@ class EarlierChatsMiddleware(AgentMiddleware[AgentState]):
                 ToolMessage(content=neutralize_untrusted_tags(found.text), name=TOOL_NAME, tool_call_id=call["id"], artifact=found.chats, additional_kwargs=stamp),
             ]
         }
+
+    @override
+    def before_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+        """For the embedded client, which runs the graph without an event loop."""
+        return asyncio.run(self.abefore_agent(state, runtime))

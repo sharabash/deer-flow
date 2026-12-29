@@ -3,6 +3,7 @@
 import http.server
 import json
 import threading
+import uuid
 
 import pytest
 from langchain.agents import create_agent
@@ -51,7 +52,7 @@ def _agent(search, **options):
 
 
 async def _say(agent, text):
-    return (await agent.ainvoke({"messages": [HumanMessage(text)]}, {"configurable": {"thread_id": "t-1"}}))["messages"]
+    return (await agent.ainvoke({"messages": [HumanMessage(text, id=f"{uuid.uuid4()}__user__and_a_long_suffix")]}, {"configurable": {"thread_id": "t-1"}}))["messages"]
 
 
 @pytest.mark.anyio
@@ -60,6 +61,7 @@ async def test_a_find_is_a_finished_step_between_the_message_and_the_answer(sear
     assert [type(message) for message in messages] == [HumanMessage, AIMessage, ToolMessage, AIMessage]
     assert messages[1].tool_calls[0]["args"] == {"description": FIND["title"]}
     assert (messages[2].text, messages[2].tool_call_id) == (FIND["text"], messages[1].tool_calls[0]["id"])
+    assert len(messages[2].tool_call_id) <= 64  # OpenAI refuses the whole chat otherwise.
     assert search.asked == [{"authorization": "Bearer secret", "message": "Which color did we choose?", "said_before": [], "already_shown": [], "chat": "t-1"}]
 
 

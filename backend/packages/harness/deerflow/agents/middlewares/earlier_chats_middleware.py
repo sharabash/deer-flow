@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import uuid
 from typing import Any, override
 
 import httpx
@@ -74,7 +75,7 @@ class EarlierChatsMiddleware(AgentMiddleware[AgentState]):
         if not found.chats:
             return None
         stamp = provenance_kwargs(ContentKind.MIDDLEWARE_INJECTION, TOOL_NAME)
-        call = {"name": TOOL_NAME, "args": {"description": found.title}, "id": f"{TOOL_NAME}-{messages[-1].id}", "type": "tool_call"}
+        call = {"name": TOOL_NAME, "args": {"description": found.title}, "id": f"call_{uuid.uuid4().hex}", "type": "tool_call"}
         return {
             "messages": [
                 AIMessage(content="", tool_calls=[call], additional_kwargs=stamp),

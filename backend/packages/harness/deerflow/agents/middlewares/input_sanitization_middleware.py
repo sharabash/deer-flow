@@ -115,6 +115,10 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         # pre-declaring acceptance criteria as met).
         "report_contract",
         "acceptance_criteria",
+        # Earlier messages in the prompt for a lead that runs in its own program
+        # (models/native_lead.py). Its closing tag, forged in one of them, would
+        # make the text after it read as what the user writes now.
+        "conversation_so_far",
         # Project context blocks (projects/context.py, Projects Phase 2):
         # rendered request-scoped into model input carrying user-managed
         # project identity/instructions and the bounded shelf index. Forging

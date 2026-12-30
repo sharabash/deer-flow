@@ -25,6 +25,7 @@ from langgraph.constants import TAG_NOSTREAM
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 
+from deerflow.agents.middlewares.context_window import user_request_indices
 from deerflow.agents.middlewares.durable_context_middleware import durable_context_history_to_keep, durable_context_messages_to_rescue, is_durable_context_data
 from deerflow.agents.middlewares.dynamic_context_middleware import is_dynamic_context_reminder
 from deerflow.agents.middlewares.message_utils import is_genuine_user_message
@@ -32,10 +33,11 @@ from deerflow.agents.middlewares.model_length_termination_detectors import Ollam
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_text
 from deerflow.agents.middlewares.todo_middleware import is_todo_reminder_message
 from deerflow.config.app_config import get_app_config
-from deerflow.config.summarization_config import DEFAULT_KEEP, UNKNOWN_WINDOW_TRIGGER_TOKENS
+from deerflow.config.summarization_config import DEFAULT_KEEP, MIN_USABLE_INPUT_BUDGET, SMALL_WINDOW_TRIGGER_TOKENS
 from deerflow.config.task_continuity_config import TaskContinuityConfig
 from deerflow.extensions.notify import notify_context_compacted
 from deerflow.models import create_chat_model
+from deerflow.models.factory import configured_output_cap
 from deerflow.models.patched_deepseek import PatchedChatDeepSeek
 from deerflow.models.patched_mimo import PatchedChatMiMo
 from deerflow.models.patched_minimax import PatchedChatMiniMax
@@ -316,6 +318,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         policy: dict[str, object] = {
             "trigger": plain_size(self.trigger),
             "keep": plain_size(self.keep),
+            "preserve_current_request_references": True,
             "trim_tokens_to_summarize": self.trim_tokens_to_summarize,
             "source_coverage": "chronological_chunks",
             "max_summary_chunks": _MAX_SUMMARY_CHUNKS,
@@ -973,20 +976,17 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         if cutoff_index <= 0:
             return None
 
-        # The latest real user message (the current request) must survive: peer
-        # rescue no longer covers it (see _preserve_required_context), so
-        # lock its id here and rescue by exact id. This keeps the current request
-        # without "moving cutoff" — which would also retain early AI/Tool turns and
-        # never compress a first-turn long analysis. A Human Input Card reply is
-        # hidden from the UI but is still the user's current request.
-        latest_user_id: str | None = None
-        for msg in reversed(messages):
-            if is_genuine_user_message(msg):
-                latest_user_id = msg.id
+        # The cutoff can fall between a quoted passage and its question.
+        # Collect their IDs before partitioning and leave the cutoff in place
+        # so early tool exchanges still compress during a long first turn.
+        current_request_ids: set[str] = set()
+        for index in reversed(range(len(messages))):
+            if is_genuine_user_message(messages[index]):
+                current_request_ids = {message_id for i in user_request_indices(messages, index) if (message_id := messages[i].id) is not None}
                 break
 
         messages_to_summarize, preserved_messages = self._partition_messages(messages, cutoff_index)
-        messages_to_summarize, preserved_messages = self._preserve_required_context(messages_to_summarize, preserved_messages, latest_user_id=latest_user_id)
+        messages_to_summarize, preserved_messages = self._preserve_required_context(messages_to_summarize, preserved_messages, current_request_ids=current_request_ids)
         if not messages_to_summarize:
             return None
         if replayed:
@@ -1221,7 +1221,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         messages_to_summarize: list[AnyMessage],
         preserved_messages: list[AnyMessage],
         *,
-        latest_user_id: str | None = None,
+        current_request_ids: set[str],
     ) -> tuple[list[AnyMessage], list[AnyMessage]]:
         """Keep system messages, tagged dynamic-context reminders and the current user request out of compression.
 
@@ -1229,15 +1229,13 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         survive compaction, including legacy untagged reminders and extension
         instructions. Transient instructions should be injected into requests,
         not state. Tagged reminders (including their ``__memory`` peers) and the
-        latest real user message are also rescued. A subagent keeps its whole system
-        prompt as the leading ``SystemMessage`` in state (``create_agent`` is built
-        with ``system_prompt=None``), so compressing it would leave every later
-        call without its instructions. The untagged ``__user`` peer is deliberately NOT
-        rescued by ID-swap prefix: it is a stale historical request that must be
-        allowed to compress — the source of cross-turn prompt contamination. The
-        *current* request is instead identified by ``latest_user_id``, so a
-        first-turn long analysis keeps its ``__user`` request while its early
-        AI/Tool turns still compress.
+        latest user request with its references are also rescued. A subagent
+        keeps its whole system prompt as the leading ``SystemMessage`` in state
+        (``create_agent`` uses ``system_prompt=None``), so compressing it would
+        leave every later call without its instructions.
+
+        Match ``current_request_ids`` exactly. Matching a reminder's ID prefix
+        would also rescue a stale ``__user`` peer from an earlier turn.
 
         Durable-context data messages ride along the same way. They are the
         persisted summary/ledger/registry view, and compressing them would make
@@ -1253,7 +1251,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         rescued: list[AnyMessage] = []
         remaining: list[AnyMessage] = []
         for msg in messages_to_summarize:
-            if isinstance(msg, SystemMessage) or is_dynamic_context_reminder(msg) or (latest_user_id is not None and msg.id == latest_user_id) or id(msg) in rescued_durable:
+            if isinstance(msg, SystemMessage) or is_dynamic_context_reminder(msg) or msg.id in current_request_ids or id(msg) in rescued_durable:
                 rescued.append(msg)
             elif not is_durable_context_data(msg):
                 remaining.append(msg)
@@ -1383,11 +1381,16 @@ def _resolve_fraction_clauses(
     trigger: Any,
     keep: tuple[str, int | float],
     max_trigger_tokens: int | None,
+    input_budget: int | None,
 ) -> tuple[Any, tuple[str, int | float]]:
     """Fit fraction clauses to the run model's context window, or replace them when it is unknown.
 
     With a known window, ``max_trigger_tokens`` joins the fraction triggers as one more
-    clause; clauses are alternatives, so whichever is reached first fires.
+    clause; clauses are alternatives, so whichever is reached first fires. The fraction of
+    ``input_budget`` lowers that clause, because ``ContextBudgetMiddleware`` drops history
+    from a request above the budget. The guard also counts the system prompt and the tools,
+    which the trigger may not see, so a trigger at the budget itself would come too late.
+    Without ``max_trigger_tokens`` the fraction of the whole window alone decides.
 
     LangChain's parent constructor raises ``ValueError`` for a fraction clause when
     ``profile["max_input_tokens"]`` is unavailable, which on a third-party
@@ -1403,14 +1406,19 @@ def _resolve_fraction_clauses(
     if not fractions and keep[0] != "fraction":
         return trigger, keep
     if _anchor_profile_max_input_tokens(profile_model) is not None:
-        if fractions and max_trigger_tokens is not None:
-            return [*clauses, ("tokens", max_trigger_tokens)], keep
-        return trigger, keep
+        if not fractions or max_trigger_tokens is None:
+            return trigger, keep
+        limit = max_trigger_tokens
+        if input_budget is not None:
+            share = min(value for _, value in fractions)
+            usable = input_budget >= MIN_USABLE_INPUT_BUDGET
+            limit = min(limit, max(1, int(input_budget * share)) if usable else SMALL_WINDOW_TRIGGER_TOKENS)
+        return [*clauses, ("tokens", limit)], keep
 
     if fractions:
         clauses = [clause for clause in clauses if clause[0] != "fraction"]
         if not clauses:
-            clauses = [("tokens", min(UNKNOWN_WINDOW_TRIGGER_TOKENS, max_trigger_tokens or UNKNOWN_WINDOW_TRIGGER_TOKENS))]
+            clauses = [("tokens", min(SMALL_WINDOW_TRIGGER_TOKENS, max_trigger_tokens or SMALL_WINDOW_TRIGGER_TOKENS))]
         logger.warning(
             "Summarization fraction trigger(s) %s are unusable without the run model's context window; using %s. Declare `context_window` on the run model in config.yaml to use them.",
             fractions,
@@ -1435,6 +1443,7 @@ def create_summarization_middleware(
     skip_memory_flush: bool = False,
     archive_task_history: bool = True,
     run_model_name: str | None = None,
+    output_cap: int | None = None,
     extensions=None,
 ) -> DeerFlowSummarizationMiddleware | None:
     """Create the configured summarization middleware.
@@ -1449,6 +1458,10 @@ def create_summarization_middleware(
     the explicit-summary-model fallback. The middleware does not re-derive it from
     ``runtime.context`` / ``get_config()``, which do not carry a custom agent's or a
     subagent's resolved model.
+
+    ``output_cap`` is the ``configured_output_cap`` of the chat model that the run uses.
+    The trigger leaves room for it. Without one, the cap of the model built here counts,
+    which has neither a custom agent's overrides nor the run's thinking mode.
 
     ``archive_task_history=False`` keeps subagent-internal messages out of the
     parent thread archive, independently of the long-term memory opt-out.
@@ -1509,7 +1522,16 @@ def create_summarization_middleware(
     # Resolve those clauses first. The factory attaches a profile from a declared
     # ``context_window``, so the fallbacks are reached only when the model's capacity
     # is genuinely unknown.
-    trigger, keep_tuple = _resolve_fraction_clauses(anchor_model, trigger, keep or config.keep.to_tuple(), config.max_trigger_tokens)
+    from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
+
+    anchor_config = resolved_app_config.get_model_config(anchor_name) if anchor_name is not None else None
+    trigger, keep_tuple = _resolve_fraction_clauses(
+        anchor_model,
+        trigger,
+        keep or config.keep.to_tuple(),
+        config.max_trigger_tokens,
+        ContextBudgetMiddleware.from_model_config(anchor_config, output_cap=output_cap or configured_output_cap(anchor_model, anchor_config)).input_budget(anchor_model),
+    )
     kwargs: dict[str, Any] = {
         "model": anchor_model,
         "trigger": trigger,

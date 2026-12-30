@@ -26,8 +26,13 @@ No human-anchor filter or successful "too long" placeholder can discard selected
 source. Recent-message retention and AI/Tool partition boundaries stay unchanged.
 
 State system messages, tagged dynamic-context reminders and the latest genuine
-user request remain outside compression. Summary source conversion uses message
-copies to include native document `text`/`content` plaintext, title and context
+user request remain outside compression. If you quote a passage in chat or
+attach context in a side chat, the reference stays with your current question
+even when the retention cutoff falls between them. Earlier tool exchanges can
+still be summarized. Once you ask a new question, the previous reference can
+be summarized with its turn.
+
+The summarizer copies native document `text`/`content` plaintext, title and context
 in their original block order, before redaction and chunking. Nonempty string
 titles and context are retained even when the source is opaque, absent or
 malformed; unsupported source bodies are not stringified. A `content` source
@@ -233,6 +238,23 @@ trigger:
 - **Type**: Integer or null
 - **Default**: `null` (`config.example.yaml` ships `160000`)
 - **Description**: Upper limit in tokens for fraction triggers. Every model call sends the whole history again, so a model with a window of a million tokens would otherwise resend up to 800,000 of them per call. Triggers in `tokens` or `messages` do not use it.
+
+With a limit, the trigger also leaves out the part of the window that is reserved for the
+answer. That is the output cap the run asks for, `max_tokens` of the model entry or of the
+custom agent's `model_settings`, or 10% of the window (at least 1,024 tokens) if neither
+sets one. The [request guard](#token-limit-errors) drops old messages from a request that
+is larger than the rest, so the summary has to come first. For example, `0.8` with a
+window of 128,000 and `max_tokens: 32768` triggers at 80% of 95,232, which is 76,185
+tokens. The remaining 20% are for the system prompt and the tool schemas. If they are
+larger, the guard can still drop messages before a summary, above all when the provider
+reports no token usage.
+
+The less room `max_tokens` leaves, the more often a run is summarized. If that takes too
+long, lower `max_tokens` or `keep`. If less than 20,000 tokens are left, the system prompt
+and the tool schemas can take most of them. The trigger is then 32000 tokens, or the
+fraction of the whole window if that is less.
+
+With `null`, the fraction of the whole window alone decides.
 
 #### `keep`
 - **Type**: `ContextSize` object
